@@ -1,0 +1,125 @@
+---
+- name: Check if docker CLI is available
+  ansible.builtin.command: docker info
+  register: docker_info_check
+  failed_when: false
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: End host play if docker is unavailable and skipping is enabled
+  ansible.builtin.meta: end_host
+  when:
+    - docker_info_check.rc != 0
+    - phpfpm_skip_without_docker | bool
+
+- name: Build target image list
+  ansible.builtin.set_fact:
+    phpfpm_target_images: "{{ phpfpm_versions | map('regex_replace', '^(.*)$', phpfpm_image ~ ':\\1') | list }}"
+
+- name: List running docker container IDs
+  ansible.builtin.command: docker ps -q
+  register: running_container_ids
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Inspect running containers for target images
+  ansible.builtin.command:
+    cmd: "docker inspect --format '{{ '{{json .}}' }}' {{ running_container_ids.stdout_lines | join(' ') }}"
+  register: inspected_containers
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+  when: running_container_ids.stdout_lines | length > 0
+
+- name: Identify containers using phpfpm images
+  ansible.builtin.set_fact:
+    phpfpm_matched_containers: >-
+      {%- set results = [] -%}
+      {%- for line in (inspected_containers.stdout_lines | default([])) -%}
+        {%- set c = line | from_json -%}
+        {%- set img = c.Config.Image | regex_replace('^docker\\.io/', '') -%}
+        {%- if img in phpfpm_target_images -%}
+          {%- set labels = c.Config.Labels | default({}, true) -%}
+          {%- set _ = results.append({
+            'id': c.Id,
+            'name': c.Name | regex_replace('^/', ''),
+            'image': img,
+            'image_id': c.Image,
+            'compose_dir': labels.get('com.docker.compose.project.working_dir', ''),
+            'compose_service': labels.get('com.docker.compose.service', ''),
+            'compose_files': labels.get('com.docker.compose.project.config_files', '')
+          }) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ results }}
+
+- name: Display matched phpfpm containers
+  ansible.builtin.debug:
+    msg: "Found {{ phpfpm_matched_containers | length }} running container(s) using {{ phpfpm_target_images | join(', ') }}."
+
+- name: End host play if no containers use target phpfpm images
+  ansible.builtin.meta: end_host
+  when: phpfpm_matched_containers | length == 0
+
+- name: Pull updated phpfpm images currently in use
+  ansible.builtin.command: "docker pull {{ item }}"
+  loop: "{{ phpfpm_matched_containers | map(attribute='image') | unique | list }}"
+  register: docker_pull_results
+  changed_when: >-
+    'Downloaded newer image' in docker_pull_results.stdout
+    or 'Status: Downloaded newer image' in docker_pull_results.stdout
+  become: "{{ become_user | default(true) }}"
+
+- name: Fetch latest image IDs for pulled phpfpm images
+  ansible.builtin.command: "docker image inspect --format '{{ '{{.Id}}' }}' {{ item }}"
+  loop: "{{ phpfpm_matched_containers | map(attribute='image') | unique | list }}"
+  register: latest_image_ids_raw
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Build map of image tag to latest image ID
+  ansible.builtin.set_fact:
+    phpfpm_latest_image_ids: >-
+      {%- set mapping = {} -%}
+      {%- for r in latest_image_ids_raw.results -%}
+        {%- set _ = mapping.update({r.item: r.stdout | trim}) -%}
+      {%- endfor -%}
+      {{ mapping }}
+
+- name: Identify containers running outdated phpfpm images
+  ansible.builtin.set_fact:
+    phpfpm_outdated_containers: >-
+      {%- set results = [] -%}
+      {%- for c in phpfpm_matched_containers -%}
+        {%- if c.image_id != phpfpm_latest_image_ids[c.image] -%}
+          {%- set _ = results.append(c) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ results }}
+
+- name: Report when all matched containers are already up to date
+  ansible.builtin.debug:
+    msg: "All matched phpfpm containers are already running the latest image."
+  when: phpfpm_outdated_containers | length == 0
+
+- name: Recreate outdated Docker Compose phpfpm services
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      {% if item.compose_files | length > 0 %}-f {{ item.compose_files.split(',') | join(' -f ') }}{% endif %}
+      up -d --no-deps {{ item.compose_service }}
+    chdir: "{{ item.compose_dir }}"
+  loop: "{{ phpfpm_outdated_containers }}"
+  when:
+    - item.compose_dir | length > 0
+    - item.compose_service | length > 0
+  become: "{{ become_user | default(true) }}"
+  changed_when: true
+
+- name: Warn about outdated standalone (non-compose) containers
+  ansible.builtin.debug:
+    msg: >-
+      Container '{{ item.name }}' ({{ item.image }}) is running an outdated image
+      and is not managed by Docker Compose. Recreate it manually (note: `docker restart`
+      alone will keep the old image ID).
+  loop: "{{ phpfpm_outdated_containers }}"
+  when: item.compose_dir | length == 0 or item.compose_service | length == 0
