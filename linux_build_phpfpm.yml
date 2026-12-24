@@ -1,6 +1,6 @@
 ---
 - name: Build and push docker-phpfpm multi-arch images
-  hosts: "{{ target_hosts | default('docker') }}"
+  hosts: "{{ target_hosts | default('all') }}"
   gather_facts: false
   pre_tasks:
     - name: Ensure the ansible-venv exists and is used
