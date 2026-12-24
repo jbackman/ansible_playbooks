@@ -1,0 +1,17 @@
+---
+- name: Build and push docker-phpfpm multi-arch images
+  hosts: "{{ target_hosts | default('docker') }}"
+  gather_facts: false
+  pre_tasks:
+    - name: Ensure the ansible-venv exists and is used
+      ansible.builtin.include_tasks: tasks/ensure_ansible_venv.yml
+      tags:
+        - always
+
+    - name: Gather facts
+      ansible.builtin.setup:
+      tags:
+        - always
+
+  roles:
+    - role: linux_build_phpfpm

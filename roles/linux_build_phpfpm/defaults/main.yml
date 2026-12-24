@@ -1,0 +1,32 @@
+---
+# Repository and image settings
+phpfpm_repo_url: "git@github.com:JITOnline/docker-phpfpm.git"
+phpfpm_repo_dir: "{{ ansible_facts['env']['HOME'] | default('~') }}/docker-phpfpm"
+phpfpm_image: "jbackman/phpfpm"
+phpfpm_versions:
+  - "8.5"
+  - "8.4"
+phpfpm_platforms: "linux/amd64,linux/arm64"
+
+# Buildx settings
+phpfpm_buildx_builder: "multiarch"
+phpfpm_install_binfmt: true
+
+# GitHub SSH credential settings
+# Provide `github_ssh_private_key` via Ansible Vault / extra vars / Semaphore
+# to deploy a specific key, or leave unset to use an existing key on the host.
+phpfpm_github_host: "github.com"
+phpfpm_github_ssh_dir: "{{ ansible_facts['env']['HOME'] | default('~') }}/.ssh"
+phpfpm_github_ssh_key_path: "{{ phpfpm_github_ssh_dir }}/id_ed25519_github"
+phpfpm_generate_github_ssh_key: false
+
+# Docker Hub credential settings
+# Provide `dockerhub_username` and `dockerhub_token` (or `dockerhub_password`)
+# via Ansible Vault / extra vars / Semaphore.
+dockerhub_registry: "https://index.docker.io/v1/"
+dockerhub_username: ""
+dockerhub_token: ""
+dockerhub_config_path: "{{ '/root/.docker/config.json' if (become_user | default(true) | bool) else (ansible_facts['env']['HOME'] | default('~') ~ '/.docker/config.json') }}"
+
+# Privilege escalation for system package installation and docker commands
+become_user: true

@@ -1,0 +1,73 @@
+---
+- name: Ensure git and buildx prerequisites are installed (Debian family)
+  ansible.builtin.apt:
+    name:
+      - git
+      - ca-certificates
+      - curl
+      - docker-buildx-plugin
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Ensure git and docker-cli-buildx are installed (Alpine)
+  community.general.apk:
+    name:
+      - git
+      - docker-cli-buildx
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Alpine'
+
+- name: Verify docker buildx is available
+  ansible.builtin.command: docker buildx version
+  register: buildx_version
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Display installed buildx version
+  ansible.builtin.debug:
+    msg: "Using {{ buildx_version.stdout }}"
+
+- name: Check if QEMU binfmt support is registered for arm64
+  ansible.builtin.stat:
+    path: /proc/sys/fs/binfmt_misc/qemu-aarch64
+  register: qemu_aarch64_stat
+  when:
+    - phpfpm_install_binfmt | bool
+    - ansible_facts['architecture'] != 'aarch64'
+
+- name: Install QEMU binfmt emulators for multi-platform builds
+  ansible.builtin.command: docker run --privileged --rm tonistiigi/binfmt --install all
+  become: "{{ become_user | default(true) }}"
+  when:
+    - phpfpm_install_binfmt | bool
+    - ansible_facts['architecture'] != 'aarch64'
+    - not (qemu_aarch64_stat.stat.exists | default(false))
+  changed_when: true
+
+- name: Check if buildx builder exists
+  ansible.builtin.command: "docker buildx inspect {{ phpfpm_buildx_builder }}"
+  register: buildx_builder_inspect
+  failed_when: false
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Create and bootstrap multi-arch buildx builder
+  ansible.builtin.command: >
+    docker buildx create
+    --name {{ phpfpm_buildx_builder }}
+    --driver docker-container
+    --use
+    --bootstrap
+  become: "{{ become_user | default(true) }}"
+  when: buildx_builder_inspect.rc != 0
+  changed_when: true
+
+- name: Ensure multi-arch buildx builder is selected
+  ansible.builtin.command: "docker buildx use {{ phpfpm_buildx_builder }}"
+  become: "{{ become_user | default(true) }}"
+  when: buildx_builder_inspect.rc == 0
+  changed_when: false
