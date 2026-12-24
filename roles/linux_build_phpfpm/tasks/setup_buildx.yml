@@ -1,25 +1,89 @@
 ---
-- name: Ensure git and buildx prerequisites are installed (Debian family)
+- name: Ensure /etc/apt/keyrings directory exists (Debian family)
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Ensure Docker prerequisites are installed (Debian family)
   ansible.builtin.apt:
     name:
-      - git
+      - apt-transport-https
       - ca-certificates
       - curl
+      - git
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Download Docker GPG key (Ubuntu)
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: '0644'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Ubuntu'
+
+- name: Add Ubuntu docker repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable"
+    state: present
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Ubuntu'
+
+- name: Download Docker GPG key (Debian)
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/debian/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: '0644'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Debian'
+
+- name: Add Debian docker repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian {{ ansible_facts['distribution_release'] }} stable"
+    state: present
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Debian'
+
+- name: Ensure Docker and buildx plugin are installed (Debian family)
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
       - docker-buildx-plugin
     state: present
     update_cache: true
   become: "{{ become_user | default(true) }}"
   when: ansible_facts['os_family'] == 'Debian'
 
-- name: Ensure git and docker-cli-buildx are installed (Alpine)
+- name: Ensure git, Docker, and docker-cli-buildx are installed (Alpine)
   community.general.apk:
     name:
       - git
+      - docker
       - docker-cli-buildx
     state: present
     update_cache: true
   become: "{{ become_user | default(true) }}"
   when: ansible_facts['os_family'] == 'Alpine'
+
+- name: Ensure Docker service is started and enabled
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  become: "{{ become_user | default(true) }}"
+
+- name: Verify docker is available
+  ansible.builtin.command: docker version
+  register: docker_version
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
 
 - name: Verify docker buildx is available
   ansible.builtin.command: docker buildx version
