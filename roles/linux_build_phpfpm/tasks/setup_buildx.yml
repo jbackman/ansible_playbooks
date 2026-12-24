@@ -1,0 +1,137 @@
+---
+- name: Ensure /etc/apt/keyrings directory exists (Debian family)
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Ensure Docker prerequisites are installed (Debian family)
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - git
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Download Docker GPG key (Ubuntu)
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: '0644'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Ubuntu'
+
+- name: Add Ubuntu docker repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable"
+    state: present
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Ubuntu'
+
+- name: Download Docker GPG key (Debian)
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/debian/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: '0644'
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Debian'
+
+- name: Add Debian docker repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian {{ ansible_facts['distribution_release'] }} stable"
+    state: present
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['distribution'] == 'Debian'
+
+- name: Ensure Docker and buildx plugin are installed (Debian family)
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Ensure git, Docker, and docker-cli-buildx are installed (Alpine)
+  community.general.apk:
+    name:
+      - git
+      - docker
+      - docker-cli-buildx
+    state: present
+    update_cache: true
+  become: "{{ become_user | default(true) }}"
+  when: ansible_facts['os_family'] == 'Alpine'
+
+- name: Ensure Docker service is started and enabled
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  become: "{{ become_user | default(true) }}"
+
+- name: Verify docker is available
+  ansible.builtin.command: docker version
+  register: docker_version
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Verify docker buildx is available
+  ansible.builtin.command: docker buildx version
+  register: buildx_version
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Display installed buildx version
+  ansible.builtin.debug:
+    msg: "Using {{ buildx_version.stdout }}"
+
+- name: Check if QEMU binfmt support is registered for arm64
+  ansible.builtin.stat:
+    path: /proc/sys/fs/binfmt_misc/qemu-aarch64
+  register: qemu_aarch64_stat
+  when:
+    - phpfpm_install_binfmt | bool
+    - ansible_facts['architecture'] != 'aarch64'
+
+- name: Install QEMU binfmt emulators for multi-platform builds
+  ansible.builtin.command: docker run --privileged --rm tonistiigi/binfmt --install all
+  become: "{{ become_user | default(true) }}"
+  when:
+    - phpfpm_install_binfmt | bool
+    - ansible_facts['architecture'] != 'aarch64'
+    - not (qemu_aarch64_stat.stat.exists | default(false))
+  changed_when: true
+
+- name: Check if buildx builder exists
+  ansible.builtin.command: "docker buildx inspect {{ phpfpm_buildx_builder }}"
+  register: buildx_builder_inspect
+  failed_when: false
+  changed_when: false
+  become: "{{ become_user | default(true) }}"
+
+- name: Create and bootstrap multi-arch buildx builder
+  ansible.builtin.command: >
+    docker buildx create
+    --name {{ phpfpm_buildx_builder }}
+    --driver docker-container
+    --use
+    --bootstrap
+  become: "{{ become_user | default(true) }}"
+  when: buildx_builder_inspect.rc != 0
+  changed_when: true
+
+- name: Ensure multi-arch buildx builder is selected
+  ansible.builtin.command: "docker buildx use {{ phpfpm_buildx_builder }}"
+  become: "{{ become_user | default(true) }}"
+  when: buildx_builder_inspect.rc == 0
+  changed_when: false

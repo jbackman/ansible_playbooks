@@ -1,0 +1,20 @@
+---
+- name: Ensure Docker Buildx and multi-arch support are installed
+  ansible.builtin.include_tasks: setup_buildx.yml
+  tags:
+    - setup
+    - buildx
+
+- name: Ensure GitHub SSH and Docker Hub credentials are configured
+  ansible.builtin.include_tasks: setup_credentials.yml
+  tags:
+    - setup
+    - credentials
+
+- name: Clone docker-phpfpm and build/push images
+  ansible.builtin.include_tasks: build_single.yml
+  loop: "{{ phpfpm_versions }}"
+  loop_control:
+    loop_var: phpfpm_version
+  tags:
+    - build
