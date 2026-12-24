@@ -123,3 +123,17 @@
       alone will keep the old image ID).
   loop: "{{ phpfpm_outdated_containers }}"
   when: item.compose_dir | length == 0 or item.compose_service | length == 0
+
+- name: Prune old and unused Docker images
+  ansible.builtin.command: docker image prune -a -f
+  register: docker_prune_result
+  become: "{{ become_user | default(true) }}"
+  changed_when: "'Total reclaimed space: 0B' not in docker_prune_result.stdout"
+  when: phpfpm_prune_images | bool
+
+- name: Display reclaimed disk space
+  ansible.builtin.debug:
+    msg: "{{ docker_prune_result.stdout_lines | last }}"
+  when:
+    - phpfpm_prune_images | bool
+    - docker_prune_result.stdout_lines | default([]) | length > 0

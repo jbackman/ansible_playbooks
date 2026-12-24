@@ -10,3 +10,6 @@ become_user: true
 
 # Skip hosts that do not have docker installed instead of failing
 phpfpm_skip_without_docker: true
+
+# Remove old/unused Docker images after updating containers
+phpfpm_prune_images: true
