@@ -5,7 +5,7 @@
     - setup
     - buildx
 
-- name: Ensure GitHub SSH and Docker Hub credentials are configured
+- name: Ensure Docker Hub credentials are configured
   ansible.builtin.include_tasks: setup_credentials.yml
   tags:
     - setup
